@@ -76,6 +76,10 @@ RUN cd vcpkg && ./bootstrap-vcpkg.sh -disableMetrics
 ARG LICHTFELD_GIT_REF=v0.5.4.2
 RUN git clone --recursive https://github.com/MrNeRF/LichtFeld-Studio
 RUN cd LichtFeld-Studio && git checkout "${LICHTFELD_GIT_REF}" && git submodule update --init --recursive
+# kubazip overlay (same as LichtFeld #4160 / v0.5.4.3): fetch 0.3.15 by git commit so
+# vcpkg does not use the drifted GitHub tag-archive SHA that breaks kubazip@0.3.6 on this pin.
+COPY docker/vcpkg-overlays/ /app/splatter-vcpkg-overlays/
+ENV VCPKG_OVERLAY_PORTS=/app/splatter-vcpkg-overlays
 RUN apt-get update && apt-get install -y --no-install-recommends libgtk-3-dev && rm -rf /var/lib/apt/lists/*
 RUN cd LichtFeld-Studio && \
     cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja \
