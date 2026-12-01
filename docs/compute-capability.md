@@ -2,6 +2,8 @@
 
 Expected Input and Output Files from each compute capability
 
+![Shows the dependencies between splatter tasks local/global with the reconstruction server outputs.](images/splatter-task-dependencies.png)
+
 <details>
   <summary>/splatter/colmap/v1</summary>
 
