@@ -65,7 +65,10 @@ python3 splatter_pipeline.py --mode global_only --job_root_path {path/to/job/roo
 {job_root_path}
 ├── refined
 │   ├── splatter
-│   │   └── splat_rot.splat              # /splatter/colmap/v1 upload
+│   │   ├── splat_rot.splat              # /splatter/colmap/v1 upload
+│   │   ├── preview_top.jpg              # optional /splatter/colmap/v1 previews
+│   │   ├── preview_angle.jpg
+│   │   └── preview.mp4
 │   ├── local
 │   │   └── {scan_id}/splat/
 │   │       └── splat_{iters}.filtered.sog   # /splatter/local/v1

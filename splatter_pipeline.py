@@ -208,10 +208,21 @@ def run_colmap_single_splat(job_root: Path, iterations: int) -> dict:
     output_path = splat_dir / "splat_rot.splat"
     convert_splat.convert_ply_to_splat(rotated_ply_path, output_path)
 
+    # Preview dependencies and failures must not affect the primary artifact.
+    del vert, output_el
+    previews = []
+    _progress("previews", 97, "rendering optional stills and orbit")
+    try:
+        from splat_preview import render_previews
+
+        previews = render_previews(filtered_ply, splat_dir)
+    except Exception as exc:
+        print(f"Warning: skipping splat previews: {exc}", file=sys.stderr, flush=True)
+
     _progress("done", 100)
     return {
         "scan_ids": scan_ids,
-        "outputs": [str(output_path)],
+        "outputs": [str(output_path), *map(str, previews)],
         "filtered_ply": str(filtered_ply),
     }
 

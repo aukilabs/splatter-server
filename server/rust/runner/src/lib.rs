@@ -859,19 +859,21 @@ impl NodeRunner for SplatterRunner {
                     "duration_ms": duration.as_millis(),
                 }));
 
-        match mode {
-            CapabilityMode::ColmapV1 => {
-                upload_colmap_result(task, io, &job_root, refined_suffix.as_deref()).await?;
+            let mut finished = json!({
+                "status": "finished",
+                "capability": self.capability
+            });
+            match mode {
+                CapabilityMode::ColmapV1 => {
+                    let previews =
+                        upload_colmap_result(task, io, &job_root, refined_suffix.as_deref()).await?;
+                    finished["previews"] = Value::Array(previews);
+                }
+                CapabilityMode::LocalV1 | CapabilityMode::GlobalV1 => {
+                    upload_staged_outputs(task, io, &job_root).await?;
+                }
             }
-            CapabilityMode::LocalV1 | CapabilityMode::GlobalV1 => {
-                upload_staged_outputs(task, io, &job_root).await?;
-            }
-        }
-
-            task.progress(json!({
-                    "status": "finished",
-                    "capability": self.capability
-                }))?;
+            task.progress(finished)?;
 
             Ok(())
         }
@@ -1219,39 +1221,73 @@ async fn materialize_colmap_binaries(
     Ok(())
 }
 
+fn colmap_artifact_name(base: &str, suffix: Option<&str>) -> String {
+    match suffix {
+        None | Some("") => base.to_owned(),
+        Some(s) if s.starts_with('_') => format!("{base}{s}"),
+        Some(s) => format!("{base}_{s}"),
+    }
+}
+
 async fn upload_colmap_result(
-    _task: &TaskContext,
+    task: &TaskContext,
     io: &TaskIo,
     job_root: &Path,
     refined_suffix: Option<&str>,
-) -> Result<()> {
-    let splat_abs = job_root.join("refined").join("splatter").join("splat_rot.splat");
-    if !splat_abs.exists() {
+) -> Result<Vec<Value>> {
+    let splat_abs = job_root.join("refined/splatter/splat_rot.splat");
+    if !splat_abs.is_file() {
         return Err(anyhow!("expected output missing: {}", splat_abs.display()));
     }
-
-    let upload_key = if let Some(suffix) = refined_suffix.filter(|s| !s.is_empty()) {
-        if suffix.starts_with('_') {
-            format!("refined_splat{suffix}")
-        } else {
-            format!("refined_splat_{suffix}")
-        }
-    } else {
+    if refined_suffix.unwrap_or_default().is_empty() {
         warn!("refined manifest suffix missing; uploading as refined_splat");
-        "refined_splat".to_string()
-    };
-
+    }
+    let upload_key = colmap_artifact_name("refined_splat", refined_suffix);
     io.put_domain_artifact(ArtifactRequest {
-            rel_path: upload_key.as_str(),
-            name: upload_key.as_str(),
-            data_type: "splat_data",
-            existing_id: None,
-            content: ArtifactContent::File(&splat_abs),
-        })
-        .await
-        .with_context(|| format!("upload {} as {}", splat_abs.display(), upload_key))?;
+        rel_path: &upload_key,
+        name: &upload_key,
+        data_type: "splat_data",
+        existing_id: None,
+        content: ArtifactContent::File(&splat_abs),
+    })
+    .await
+    .with_context(|| format!("upload {} as {}", splat_abs.display(), upload_key))?;
 
-    Ok(())
+    let mut previews = Vec::new();
+    for (file, data_type) in [
+        ("preview_top.jpg", "splat_preview_top"),
+        ("preview_angle.jpg", "splat_preview_angle"),
+        ("preview.mp4", "splat_preview_video"),
+    ] {
+        ensure_task_not_cancelled(task, "uploading previews")?;
+        let path = format!("refined/splatter/{file}");
+        let absolute = job_root.join(&path);
+        if !absolute.is_file() {
+            continue;
+        }
+        let name = colmap_artifact_name(&format!("refined_{data_type}"), refined_suffix);
+        let result = io
+            .put_domain_artifact(ArtifactRequest {
+                rel_path: &name,
+                name: &name,
+                data_type,
+                existing_id: None,
+                content: ArtifactContent::File(&absolute),
+            })
+            .await;
+        match result {
+            Ok(id) => previews.push(json!({
+                "path": path,
+                "name": name,
+                "data_type": data_type,
+                "id": id,
+            })),
+            Err(err) if is_task_cancelled_error(&err) => return Err(err),
+            Err(err) => warn!(%name, %err, "skipping optional preview upload"),
+        }
+    }
+    ensure_task_not_cancelled(task, "finishing previews")?;
+    Ok(previews)
 }
 
 fn split_name_and_dtype(filename: &str) -> Option<(String, String)> {
@@ -1305,6 +1341,25 @@ async fn upload_staged_outputs(_task: &TaskContext, io: &TaskIo, job_root: &Path
 #[cfg(test)]
 mod product_contract_tests {
     use super::*;
+
+    #[test]
+    fn colmap_artifact_names_share_the_manifest_suffix() {
+        for base in [
+            "refined_splat",
+            "refined_splat_preview_top",
+            "refined_splat_preview_angle",
+            "refined_splat_preview_video",
+        ] {
+            assert_eq!(colmap_artifact_name(base, None), base);
+            assert_eq!(colmap_artifact_name(base, Some("")), base);
+            for suffix in ["job", "_job"] {
+                assert_eq!(
+                    colmap_artifact_name(base, Some(suffix)),
+                    format!("{base}_job")
+                );
+            }
+        }
+    }
 
     #[test]
     fn input_name_query_maps_artifact_names_by_mode() {
