@@ -32,8 +32,24 @@ Expected Input and Output Files from each compute capability
   {job_root_path}
   └── refined
       └── splatter
-          └── splat_rot.splat    # Uploaded as refined_splat_<suffix> (data_type=splat_data)
+          ├── splat_rot.splat    # refined_splat_<suffix> (splat_data)
+          ├── preview_top.jpg    # refined_splat_preview_top_<suffix> (splat_preview_top)
+          ├── preview_angle.jpg  # refined_splat_preview_angle_<suffix> (splat_preview_angle)
+          └── preview.mp4        # refined_splat_preview_video_<suffix> (splat_preview_video)
   ```
+
+  The renderer uses the filtered PLY **before** the export rotation. Set
+  `SPLAT_PREVIEW_UP` to the vertical axis in that frame (default `+X`, also
+  `-X`, `+Y`, `-Y`, `+Z` or `-Z`). This does not change the exported model.
+  It composites up to 500,000 Gaussians using their DC colors, opacity, scales
+  and rotations. All previews are 1280×720. The 35° orbit covers 360° in
+  six seconds at 30 fps and streams directly to FFmpeg.
+
+  Names omit the trailing underscore and suffix when no manifest suffix is
+  available. Only successfully uploaded previews appear in the final progress
+  event's `previews` array. Each entry includes the job-relative `path`, domain
+  `name`, `data_type` and nullable `id`. A failed preview does not block the
+  required model upload or other previews.
 
 </details>
 

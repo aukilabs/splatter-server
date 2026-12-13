@@ -5,6 +5,14 @@ The splatter node operates in conjunction with the [reconstruction node](https:/
 
 For more information about the reconstruction and rendering pipeline, please refer to our [whitepaper](https://auki.gitbook.io/whitepaper/technical-overview/the-reconstruction-service).
 
+## Output files
+
+After `/splatter/colmap/v1` exports `refined/splatter/splat_rot.splat`, it also
+renders a top view (`preview_top.jpg`), a 45° view (`preview_angle.jpg`) and
+a six-second H.264 orbit (`preview.mp4`) in the same directory. These CPU
+previews are optional. Video encoding requires FFmpeg with libx264, included
+in the runtime image. See [preview settings and artifact names](docs/compute-capability.md).
+
 ## Documentation
 - [Minimum Requirements](docs/minimum-requirements.md)
 - [Deployment](docs/deployment.md)
