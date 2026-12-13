@@ -32,8 +32,14 @@ Expected Input and Output Files from each compute capability
   {job_root_path}
   └── refined
       └── splatter
-          └── splat_rot.splat    # Uploaded as refined_splat_<suffix> (data_type=splat_data)
+          ├── splat_rot.splat    # Uploaded as refined_splat_<suffix> (data_type=splat_data)
+          ├── preview_top.jpg    # Best-effort top-down preview; uploaded as refined_splat_preview_top_<suffix> (data_type=splat_preview_top)
+          ├── preview_angle.jpg  # Best-effort angled preview; uploaded as refined_splat_preview_angle_<suffix> (data_type=splat_preview_angle)
+          └── preview.mp4        # Best-effort orbit preview video; uploaded as refined_splat_preview_video_<suffix> (data_type=splat_preview_video)
   ```
+  Preview artifacts are rendered by `preview_render.py` from the rotated
+  splat PLY after conversion. They are best-effort: a preview that cannot be
+  rendered or uploaded is logged and skipped, and never fails the job.
 
 </details>
 

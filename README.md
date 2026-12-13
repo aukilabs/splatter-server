@@ -5,6 +5,16 @@ The splatter node operates in conjunction with the [reconstruction node](https:/
 
 For more information about the reconstruction and rendering pipeline, please refer to our [whitepaper](https://auki.gitbook.io/whitepaper/technical-overview/the-reconstruction-service).
 
+## Preview artifacts
+
+For `/splatter/colmap/v1` jobs, the pipeline also renders best-effort
+previews of the trained splat into `refined/splatter/`: `preview_top.jpg`
+(top-down view), `preview_angle.jpg` (angled 3/4 view) and `preview.mp4`
+(orbit video). The runner uploads them alongside `splat_rot.splat` as
+`splat_preview_top`, `splat_preview_angle` and `splat_preview_video`
+artifacts; a failed preview never fails the job. See
+[Compute Capability](docs/compute-capability.md) for the full output list.
+
 ## Documentation
 - [Minimum Requirements](docs/minimum-requirements.md)
 - [Deployment](docs/deployment.md)

@@ -1220,26 +1220,33 @@ async fn materialize_colmap_binaries(
 }
 
 async fn upload_colmap_result(
-    _task: &TaskContext,
+    task: &TaskContext,
     io: &TaskIo,
     job_root: &Path,
     refined_suffix: Option<&str>,
 ) -> Result<()> {
-    let splat_abs = job_root.join("refined").join("splatter").join("splat_rot.splat");
+    let splatter_dir = job_root.join("refined").join("splatter");
+    let splat_abs = splatter_dir.join("splat_rot.splat");
     if !splat_abs.exists() {
         return Err(anyhow!("expected output missing: {}", splat_abs.display()));
     }
 
-    let upload_key = if let Some(suffix) = refined_suffix.filter(|s| !s.is_empty()) {
-        if suffix.starts_with('_') {
-            format!("refined_splat{suffix}")
+    let with_suffix = |base: &str| -> String {
+        if let Some(suffix) = refined_suffix.filter(|s| !s.is_empty()) {
+            if suffix.starts_with('_') {
+                format!("{base}{suffix}")
+            } else {
+                format!("{base}_{suffix}")
+            }
         } else {
-            format!("refined_splat_{suffix}")
+            base.to_string()
         }
-    } else {
-        warn!("refined manifest suffix missing; uploading as refined_splat");
-        "refined_splat".to_string()
     };
+
+    let upload_key = with_suffix("refined_splat");
+    if refined_suffix.filter(|s| !s.is_empty()).is_none() {
+        warn!("refined manifest suffix missing; uploading as refined_splat");
+    }
 
     io.put_domain_artifact(ArtifactRequest {
             rel_path: upload_key.as_str(),
@@ -1250,6 +1257,48 @@ async fn upload_colmap_result(
         })
         .await
         .with_context(|| format!("upload {} as {}", splat_abs.display(), upload_key))?;
+
+    // Best-effort preview artifacts (issues #5/#6): preview_top.jpg,
+    // preview_angle.jpg and preview.mp4 are rendered by the Python pipeline
+    // alongside splat_rot.splat. A missing or failed preview upload must not
+    // fail the job, so each one is attempted independently and only logged.
+    let previews: [(&str, &str, &str); 3] = [
+        ("preview_top.jpg", "refined_splat_preview_top", "splat_preview_top"),
+        ("preview_angle.jpg", "refined_splat_preview_angle", "splat_preview_angle"),
+        ("preview.mp4", "refined_splat_preview_video", "splat_preview_video"),
+    ];
+    let mut uploaded_previews: Vec<String> = Vec::new();
+    for (filename, name_base, data_type) in previews {
+        let preview_abs = splatter_dir.join(filename);
+        if !preview_abs.exists() {
+            warn!(file = %filename, "preview artifact missing; skipping upload");
+            continue;
+        }
+        let preview_key = with_suffix(name_base);
+        match io
+            .put_domain_artifact(ArtifactRequest {
+                rel_path: preview_key.as_str(),
+                name: preview_key.as_str(),
+                data_type,
+                existing_id: None,
+                content: ArtifactContent::File(&preview_abs),
+            })
+            .await
+            .with_context(|| format!("upload {} as {}", preview_abs.display(), preview_key))
+        {
+            Ok(()) => uploaded_previews.push(preview_key),
+            Err(err) => {
+                warn!(file = %filename, %err, "preview artifact upload failed; continuing");
+            }
+        }
+    }
+
+    if !uploaded_previews.is_empty() {
+        let _ = task.progress(json!({
+            "status": "previews_uploaded",
+            "previews": uploaded_previews,
+        }));
+    }
 
     Ok(())
 }

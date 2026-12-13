@@ -21,6 +21,7 @@ from plyfile import PlyData, PlyElement
 
 import convert_splat
 import filter_splats
+import preview_render
 import global_main
 import local_main
 import preprocessing
@@ -208,10 +209,17 @@ def run_colmap_single_splat(job_root: Path, iterations: int) -> dict:
     output_path = splat_dir / "splat_rot.splat"
     convert_splat.convert_ply_to_splat(rotated_ply_path, output_path)
 
+    # Best-effort previews (issues #5/#6): preview_top.jpg, preview_angle.jpg
+    # and preview.mp4 rendered from the rotated splat. generate_previews
+    # never raises, so a preview failure cannot fail the job.
+    _progress("preview", 97, "rendering preview artifacts")
+    previews = preview_render.generate_previews(rotated_ply_path, splat_dir)
+
     _progress("done", 100)
     return {
         "scan_ids": scan_ids,
-        "outputs": [str(output_path)],
+        "outputs": [str(output_path)] + [str(p) for p in previews.values()],
+        "previews": {name: str(p) for name, p in previews.items()},
         "filtered_ply": str(filtered_ply),
     }
 
