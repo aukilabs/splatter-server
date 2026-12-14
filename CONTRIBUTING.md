@@ -46,6 +46,15 @@ python3 splatter_pipeline.py --mode global_only --job_root_path {path/to/job/roo
   --scan_ids {scan_id,...} --manifest_timestamp {YYYY-MM-DD_HH-MM-SS}
 ```
 
+To test the COLMAP preview without training, install the Python requirements and
+FFmpeg with libx264 (included in the runtime image). From the repository root run
+`python -m unittest discover -s tests -p test_splat_preview.py`. To render an existing
+filtered PLY, use the matching sparse reconstruction before the product rotation.
+
+```bash
+python splat_preview.py path/to/splat.filtered.ply path/to/dense/sparse preview.mp4
+```
+
 ## Input Files
 ```bash
 # Input Files (local / colmap)
@@ -65,7 +74,8 @@ python3 splatter_pipeline.py --mode global_only --job_root_path {path/to/job/roo
 {job_root_path}
 ├── refined
 │   ├── splatter
-│   │   └── splat_rot.splat              # /splatter/colmap/v1 upload
+│   │   ├── splat_rot.splat              # /splatter/colmap/v1 upload
+│   │   └── preview.mp4                  # optional /splatter/colmap/v1 video
 │   ├── local
 │   │   └── {scan_id}/splat/
 │   │       └── splat_{iters}.filtered.sog   # /splatter/local/v1
