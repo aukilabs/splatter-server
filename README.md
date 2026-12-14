@@ -5,6 +5,14 @@ The splatter node operates in conjunction with the [reconstruction node](https:/
 
 For more information about the reconstruction and rendering pipeline, please refer to our [whitepaper](https://auki.gitbook.io/whitepaper/technical-overview/the-reconstruction-service).
 
+## COLMAP outputs
+
+The `/splatter/colmap/v1` job writes the required `refined/splatter/splat_rot.splat`
+and attempts to render `refined/splatter/preview.mp4`. The six-second H.264 video
+shows a 360° orbit at 35° elevation (1280×720, 30 fps). A preview failure logs a
+warning and leaves the required splat intact. See the [artifact names and final
+progress message](docs/compute-capability.md).
+
 ## Documentation
 - [Minimum Requirements](docs/minimum-requirements.md)
 - [Deployment](docs/deployment.md)

@@ -11,7 +11,9 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -115,6 +117,26 @@ def _progress(stage: str, pct: int | None = None, detail: str = "") -> None:
     print(" ".join(parts), flush=True)
 
 
+def _try_preview(filtered_ply: Path, sparse: Path) -> Path | None:
+    """Keep the required splat independent of encoder, memory and renderer errors."""
+    output = filtered_ply.with_name("preview.mp4")
+    try:
+        output.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+            candidate = Path(tmp) / output.name
+            subprocess.run(
+                [sys.executable, Path(__file__).with_name("splat_preview.py"),
+                 filtered_ply, sparse, candidate],
+                check=True, timeout=300,
+            )
+            # Only a successfully decoded video may become visible to the runner.
+            candidate.replace(output)
+        return output
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Warning: skipping optional splat preview: {exc}", file=sys.stderr, flush=True)
+        return None
+
+
 def run_colmap_single_splat(job_root: Path, iterations: int) -> dict:
     """DMT colmap/v1 product: Splatter preprocess + train, then filter→rotate→``splat_rot.splat``."""
     scan_ids = discover_scan_ids(job_root)
@@ -203,15 +225,18 @@ def run_colmap_single_splat(job_root: Path, iterations: int) -> dict:
     rotated_ply_path = splat_dir / f"splat_{iterations}.filtered.rotated.ply"
     output_el = PlyElement.describe(vert, "vertex")
     PlyData([output_el], text=False).write(str(rotated_ply_path))
+    del output_el, vert  # Release the rotated cloud before conversion and preview.
 
     _progress("converting", 95, "converting to .splat format")
     output_path = splat_dir / "splat_rot.splat"
     convert_splat.convert_ply_to_splat(rotated_ply_path, output_path)
 
+    _progress("preview", 98, "rendering optional video")
+    preview = _try_preview(filtered_ply, colmap_sparse)
     _progress("done", 100)
     return {
         "scan_ids": scan_ids,
-        "outputs": [str(output_path)],
+        "outputs": [str(output_path)] + ([str(preview)] if preview else []),
         "filtered_ply": str(filtered_ply),
     }
 
