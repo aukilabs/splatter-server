@@ -859,19 +859,19 @@ impl NodeRunner for SplatterRunner {
                     "duration_ms": duration.as_millis(),
                 }));
 
-        match mode {
-            CapabilityMode::ColmapV1 => {
-                upload_colmap_result(task, io, &job_root, refined_suffix.as_deref()).await?;
-            }
-            CapabilityMode::LocalV1 | CapabilityMode::GlobalV1 => {
-                upload_staged_outputs(task, io, &job_root).await?;
-            }
-        }
-
-            task.progress(json!({
-                    "status": "finished",
-                    "capability": self.capability
-                }))?;
+            let previews = match mode {
+                CapabilityMode::ColmapV1 => {
+                    let previews =
+                        upload_colmap_result(io, &job_root, refined_suffix.as_deref()).await?;
+                    ensure_task_not_cancelled(task, "uploading COLMAP outputs")?;
+                    previews
+                }
+                CapabilityMode::LocalV1 | CapabilityMode::GlobalV1 => {
+                    upload_staged_outputs(task, io, &job_root).await?;
+                    Vec::new()
+                }
+            };
+            task.progress(finished_progress(self.capability, previews))?;
 
             Ok(())
         }
@@ -1219,39 +1219,83 @@ async fn materialize_colmap_binaries(
     Ok(())
 }
 
+fn finished_progress(capability: &str, previews: Vec<Value>) -> Value {
+    let mut progress = json!({"status": "finished", "capability": capability});
+    if !previews.is_empty() {
+        progress["previews"] = Value::Array(previews);
+    }
+    progress
+}
+
+trait ColmapUploader {
+    async fn upload(&self, request: ArtifactRequest<'_>) -> Result<()>;
+}
+
+impl ColmapUploader for TaskIo {
+    async fn upload(&self, request: ArtifactRequest<'_>) -> Result<()> {
+        self.put_domain_artifact(request).await.map(|_| ())
+    }
+}
+
 async fn upload_colmap_result(
-    _task: &TaskContext,
-    io: &TaskIo,
+    io: &impl ColmapUploader,
     job_root: &Path,
     refined_suffix: Option<&str>,
-) -> Result<()> {
-    let splat_abs = job_root.join("refined").join("splatter").join("splat_rot.splat");
+) -> Result<Vec<Value>> {
+    let output = "refined/splatter";
+    let splat_abs = job_root.join(output).join("splat_rot.splat");
     if !splat_abs.exists() {
         return Err(anyhow!("expected output missing: {}", splat_abs.display()));
     }
 
-    let upload_key = if let Some(suffix) = refined_suffix.filter(|s| !s.is_empty()) {
-        if suffix.starts_with('_') {
-            format!("refined_splat{suffix}")
-        } else {
-            format!("refined_splat_{suffix}")
+    let suffix = match refined_suffix {
+        None | Some("") => {
+            warn!("refined manifest suffix missing; uploading as refined_splat");
+            String::new()
         }
-    } else {
-        warn!("refined manifest suffix missing; uploading as refined_splat");
-        "refined_splat".to_string()
+        Some(s) if s.starts_with('_') => s.to_owned(),
+        Some(s) => format!("_{s}"),
     };
+    let upload_key = format!("refined_splat{suffix}");
+    io.upload(ArtifactRequest {
+        rel_path: &upload_key,
+        name: &upload_key,
+        data_type: "splat_data",
+        existing_id: None,
+        content: ArtifactContent::File(&splat_abs),
+    })
+    .await
+    .with_context(|| format!("upload {} as {}", splat_abs.display(), upload_key))?;
 
-    io.put_domain_artifact(ArtifactRequest {
-            rel_path: upload_key.as_str(),
-            name: upload_key.as_str(),
-            data_type: "splat_data",
-            existing_id: None,
-            content: ArtifactContent::File(&splat_abs),
-        })
-        .await
-        .with_context(|| format!("upload {} as {}", splat_abs.display(), upload_key))?;
-
-    Ok(())
+    let mut previews = Vec::new();
+    for (filename, data_type) in [
+        ("preview_top.jpg", "splat_preview_top"),
+        ("preview_angle.jpg", "splat_preview_angle"),
+        ("preview.mp4", "splat_preview_video"),
+    ] {
+        let path = format!("{output}/{filename}");
+        let file = job_root.join(&path);
+        let metadata = tokio::fs::symlink_metadata(&file).await;
+        if !matches!(metadata, Ok(m) if m.is_file() && m.len() > 0) {
+            warn!(filename, "skipping missing or invalid splat preview");
+            continue;
+        }
+        let name = format!("refined_{data_type}{suffix}");
+        let result = io
+            .upload(ArtifactRequest {
+                rel_path: &name,
+                name: &name,
+                data_type,
+                existing_id: None,
+                content: ArtifactContent::File(&file),
+            })
+            .await;
+        match result {
+            Ok(()) => previews.push(json!({"path": path, "name": name, "data_type": data_type})),
+            Err(err) => warn!(filename, %err, "failed to upload splat preview"),
+        }
+    }
+    Ok(previews)
 }
 
 fn split_name_and_dtype(filename: &str) -> Option<(String, String)> {
@@ -1305,6 +1349,115 @@ async fn upload_staged_outputs(_task: &TaskContext, io: &TaskIo, job_root: &Path
 #[cfg(test)]
 mod product_contract_tests {
     use super::*;
+
+    struct ColmapJob {
+        root: PathBuf,
+        attempts: std::sync::Mutex<Vec<Value>>,
+        reject: Option<&'static str>,
+    }
+
+    impl ColmapJob {
+        fn new(files: &[&str]) -> Result<Self> {
+            let root = env::temp_dir().join(Uuid::new_v4().to_string());
+            let output = root.join("refined/splatter");
+            std::fs::create_dir_all(&output)?;
+            for file in files {
+                std::fs::write(output.join(file), b"fixture")?;
+            }
+            Ok(Self {
+                root,
+                attempts: Default::default(),
+                reject: None,
+            })
+        }
+    }
+
+    impl Drop for ColmapJob {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl ColmapUploader for ColmapJob {
+        async fn upload(&self, request: ArtifactRequest<'_>) -> Result<()> {
+            let ArtifactContent::File(path) = request.content else {
+                panic!("expected a file upload");
+            };
+            assert_eq!(request.rel_path, request.name);
+            self.attempts.lock().unwrap().push(json!({
+                "path": path.strip_prefix(&self.root)?.to_string_lossy().replace('\\', "/"),
+                "name": request.name,
+                "data_type": request.data_type,
+            }));
+            if self.reject == Some(request.data_type) {
+                return Err(anyhow!("upload failed"));
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn colmap_uploads_splat_then_reports_each_preview() -> Result<()> {
+        let job = ColmapJob::new(&[
+            "splat_rot.splat",
+            "preview_top.jpg",
+            "preview_angle.jpg",
+            "preview.mp4",
+        ])?;
+        let previews = upload_colmap_result(&job, &job.root, Some("_scan")).await?;
+        let uploads = job.attempts.lock().unwrap();
+        assert_eq!(
+            uploads[0],
+            json!({"path":"refined/splatter/splat_rot.splat", "name":"refined_splat_scan", "data_type":"splat_data"})
+        );
+        assert_eq!(previews, uploads[1..]);
+        assert_eq!(
+            finished_progress(CAPABILITY_COLMAP_V1, previews),
+            json!({
+                "status": "finished",
+                "capability": CAPABILITY_COLMAP_V1,
+                "previews": [
+                    {"path":"refined/splatter/preview_top.jpg", "name":"refined_splat_preview_top_scan", "data_type":"splat_preview_top"},
+                    {"path":"refined/splatter/preview_angle.jpg", "name":"refined_splat_preview_angle_scan", "data_type":"splat_preview_angle"},
+                    {"path":"refined/splatter/preview.mp4", "name":"refined_splat_preview_video_scan", "data_type":"splat_preview_video"}
+                ]
+            })
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_and_failed_previews_do_not_block_later_uploads() -> Result<()> {
+        let mut job = ColmapJob::new(&["splat_rot.splat", "preview_top.jpg", "preview.mp4"])?;
+        job.reject = Some("splat_preview_top");
+        let previews = upload_colmap_result(&job, &job.root, Some("scan")).await?;
+        let attempts = job.attempts.lock().unwrap();
+        assert_eq!(attempts.len(), 3);
+        assert_eq!(attempts[1]["name"], "refined_splat_preview_top_scan");
+        assert_eq!(previews, attempts[2..]);
+        assert_eq!(previews[0]["name"], "refined_splat_preview_video_scan");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn colmap_requires_the_splat_even_when_previews_are_optional() -> Result<()> {
+        let mut job = ColmapJob::new(&["splat_rot.splat"])?;
+        std::fs::write(job.root.join("refined/splatter/preview.mp4"), b"")?;
+        let previews = upload_colmap_result(&job, &job.root, None).await?;
+        assert_eq!(job.attempts.lock().unwrap()[0]["name"], "refined_splat");
+        assert_eq!(
+            finished_progress(CAPABILITY_COLMAP_V1, previews),
+            json!({"status":"finished", "capability":CAPABILITY_COLMAP_V1})
+        );
+        job.reject = Some("splat_data");
+        assert!(upload_colmap_result(&job, &job.root, Some(""))
+            .await
+            .is_err());
+        std::fs::remove_file(job.root.join("refined/splatter/splat_rot.splat"))?;
+        job.reject = None;
+        assert!(upload_colmap_result(&job, &job.root, None).await.is_err());
+        Ok(())
+    }
 
     #[test]
     fn input_name_query_maps_artifact_names_by_mode() {

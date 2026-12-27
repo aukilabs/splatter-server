@@ -124,6 +124,7 @@ RUN apt-get update && \
         python3.12 \
         python3.12-venv \
         python3-pip \
+        ffmpeg \
         curl \
         zip \
         unzip \
@@ -153,7 +154,7 @@ COPY requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip && \
     python -m pip install --no-cache-dir -r /app/requirements.txt
 
-COPY splatter_pipeline.py artifact_naming.py local_main.py global_main.py combine_splats.py splat_transform_math.py convert_splat.py filter_splats.py preprocessing.py partition_splat.py crop_aabb.py black_pixel_masks.py /app/
+COPY splatter_pipeline.py splat_preview.py artifact_naming.py local_main.py global_main.py combine_splats.py splat_transform_math.py convert_splat.py filter_splats.py preprocessing.py partition_splat.py crop_aabb.py black_pixel_masks.py /app/
 
 COPY scripts/train_helper.sh /app/scripts/
 RUN chmod +x /app/scripts/train_helper.sh \
