@@ -5,6 +5,14 @@ The splatter node operates in conjunction with the [reconstruction node](https:/
 
 For more information about the reconstruction and rendering pipeline, please refer to our [whitepaper](https://auki.gitbook.io/whitepaper/technical-overview/the-reconstruction-service).
 
+## COLMAP previews
+
+After exporting `splat_rot.splat`, the COLMAP pipeline also attempts two
+JPEG overviews and a six-second MP4 orbit. The [output contract](docs/compute-capability.md)
+lists the files and upload names. A local run needs FFmpeg with `libx264` on
+`PATH` for the video. The runtime image includes it. Stills and the required
+splat can still be delivered if encoding fails.
+
 ## Documentation
 - [Minimum Requirements](docs/minimum-requirements.md)
 - [Deployment](docs/deployment.md)

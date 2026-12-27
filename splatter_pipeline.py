@@ -11,7 +11,9 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -115,6 +117,31 @@ def _progress(stage: str, pct: int | None = None, detail: str = "") -> None:
     print(" ".join(parts), flush=True)
 
 
+def render_colmap_previews(rotated_ply: Path) -> list[str]:
+    """Keep native rendering/encoder failures isolated from the trained product."""
+    directory = rotated_ply.parent
+    paths = [directory / name for name in ("preview_top.jpg", "preview_angle.jpg", "preview.mp4")]
+    try:
+        for path in paths:
+            path.unlink(missing_ok=True)  # A retry may reuse the previous task workspace.
+        with tempfile.TemporaryDirectory(dir=directory) as staging:
+            subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("splat_preview.py")), str(rotated_ply), staging],
+                check=True,
+                timeout=300,
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"warning: optional colmap previews incomplete: {exc}", file=sys.stderr, flush=True)
+    outputs = []
+    for path in paths:
+        try:
+            if path.is_file() and path.stat().st_size:
+                outputs.append(str(path))
+        except OSError as exc:
+            print(f"warning: cannot inspect {path.name}: {exc}", file=sys.stderr)
+    return outputs
+
+
 def run_colmap_single_splat(job_root: Path, iterations: int) -> dict:
     """DMT colmap/v1 product: Splatter preprocess + train, then filter→rotate→``splat_rot.splat``."""
     scan_ids = discover_scan_ids(job_root)
@@ -208,10 +235,12 @@ def run_colmap_single_splat(job_root: Path, iterations: int) -> dict:
     output_path = splat_dir / "splat_rot.splat"
     convert_splat.convert_ply_to_splat(rotated_ply_path, output_path)
 
+    _progress("previews", 98, "rendering overview and orbit")
+    previews = render_colmap_previews(rotated_ply_path)
     _progress("done", 100)
     return {
         "scan_ids": scan_ids,
-        "outputs": [str(output_path)],
+        "outputs": [str(output_path), *previews],
         "filtered_ply": str(filtered_ply),
     }
 
